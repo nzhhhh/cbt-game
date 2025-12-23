@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>小透明舍友的深夜冒险</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        /* --- 基础设置 --- */
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            height: 100vh;
+            width: 100vw;
+            background-color: #2c2c2c;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Microsoft YaHei', sans-serif;
+            overflow: hidden;
+        }
+
+        /* --- 游戏容器 --- */
+        #game-board {
+            position: relative;
+            aspect-ratio: 16 / 9; 
+            width: 85vw;
+            max-height: 95vh;
+            background: url('https://i.imgur.com/C3CwXFb.jpeg') no-repeat center center;
+            background-size: 100% 100%;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            border-radius: 8px;
+        }
+
+        /* --- 1. 聊天框 --- */
+        #chat-mask-layer {
+            position: absolute;
+            top: 22%; left: 3.8%; width: 25.5%; height: 44%; 
+            background-color: #FEF8EA;
+            border-radius: 8px;
+            overflow-y: auto;
+            padding: 10px;
+            scrollbar-width: thin; scrollbar-color: #d1d5db transparent;
+        }
+        
+        .chat-row { display: flex; margin-bottom: 12px; align-items: flex-start; }
+        .chat-avatar { 
+            width: 32px; height: 32px; border-radius: 50%; 
+            background: #ddd; margin-right: 8px; flex-shrink: 0;
+            overflow: hidden; border: 2px solid #333;
+        }
+        .chat-avatar img { width: 100%; height: 100%; object-fit: cover; }
+        .chat-content { max-width: 85%; }
+        .chat-name { font-size: 12px; color: #666; margin-bottom: 2px; }
+        .chat-bubble {
+            background: #fff; padding: 8px 12px; border-radius: 8px;
+            font-size: 13px; line-height: 1.4; color: #333;
+            border: 1px solid #e5e7eb; box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+        }
+        .chat-row.you { flex-direction: row-reverse; }
+        .chat-row.you .chat-avatar { margin-right: 0; margin-left: 8px; }
+        .chat-row.you .chat-bubble { background: #E0F2FE; border-color: #7DD3FC; }
+
+        /* --- 2. 房间交互区域 --- */
+        #room-area {
+            position: absolute;
+            top: 18.5%; left: 46.5%; width: 38%; height: 35%;
+            z-index: 10; cursor: pointer;
+        }
+
+        /* 角色容器 */
+        .char-container {
+            position: absolute;
+            width: 10%; 
+            transform: translate(-50%, -90%);
+            transition: all 1.0s cubic-bezier(0.25, 0.8, 0.25, 1); /* 移动动画 */
+            display: flex; flex-direction: column; align-items: center;
+            pointer-events: none; z-index: 20;
+        }
+        .char-container.hero { z-index: 30; width: 9%;}
+
+        .sprite-img { width: 100%; height: auto; filter: drop-shadow(0 4px 4px rgba(0,0,0,0.3)); }
+
+        .emoji-bubble {
+            background: rgba(255, 255, 255, 0.95);
+            border: 2px solid #333; border-radius: 20px;
+            padding: 2px 8px; font-size: 20px; margin-bottom: 5px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            animation: float 2s infinite ease-in-out; white-space: nowrap;
+        }
+        @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+
+        /* --- 3. 输入框 --- */
+        #input-mask-layer {
+            position: absolute; top: 68%; left: 4.7%; width: 19.5%; height: 3.5%; 
+            background-color: #FFFBF0; border-radius: 0px;
+            display: flex; align-items: center; padding: 0 6px;
+        }
+        #thought-input { width: 100%; height: 100%; border: none; outline: none; background: transparent; font-size: 13px; color: #333; }
+        #send-btn-mask { position: absolute; top: 67.5%; left: 24%; width: 5.2%; height: 5%; cursor: pointer; opacity: 0; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div id="game-board">
+        <div id="chat-mask-layer" ref="chatBox">
+            <div v-for="(msg, index) in messages" :key="index" :class="['chat-row', msg.role === '你' ? 'you' : 'npc']">
+                <div class="chat-avatar"><img :src="getAvatar(msg.role)"></div>
+                <div class="chat-content">
+                    <div class="chat-name" v-if="msg.role !== '你'">{{ msg.role }}</div>
+                    <div class="chat-bubble">
+                        {{ msg.dialogue }}
+                        <div v-if="msg.action" style="font-size:11px; color:#888; margin-top:4px; font-style:italic;">* {{ msg.action }} *</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="room-area" @click="moveHero">
+            <div class="char-container hero" 
+                 :style="{ left: mainChar.x + '%', top: mainChar.y + '%', transform: 'translate(-50%, -90%) scale(' + mainChar.scale + ')' }">
+                <div class="emoji-bubble" v-if="mainChar.emoji">{{ mainChar.emoji }}</div>
+                <img :src="images.hero" class="sprite-img">
+            </div>
+            <div class="char-container" 
+                 :style="{ left: npcA.x + '%', top: npcA.y + '%', transform: 'translate(-50%, -90%) scale(' + npcA.scale + ')' }">
+                <div class="emoji-bubble" v-if="npcA.emoji">{{ npcA.emoji }}</div>
+                <img :src="images.npcA" class="sprite-img">
+            </div>
+            <div class="char-container" 
+                 :style="{ left: npcB.x + '%', top: npcB.y + '%', transform: 'translate(-50%, -90%) scale(' + npcB.scale + ')' }">
+                <div class="emoji-bubble" v-if="npcB.emoji">{{ npcB.emoji }}</div>
+                <img :src="images.npcB" class="sprite-img">
+            </div>
+        </div>
+
+        <div id="input-mask-layer">
+            <input v-model="inputThought" @keyup.enter="sendThought" type="text" id="thought-input" placeholder="此时你会怎么做？..." :disabled="loading">
+        </div>
+        <div id="send-btn-mask" @click="sendThought" title="发送"></div>
+    </div>
+</div>
+
+<script>
+    const { createApp } = Vue;
+
+    createApp({
+        data() {
+            return {
+                loading: false,
+                inputThought: '',
+                // 【注意】请确保这里的 Webhook 地址是正确的
+                webhookUrl: 'http://localhost:5678/webhook-test/cbt-game',
+                
+                images: {
+                    hero: 'https://i.imgur.com/DSj15FR.png?text=主角', 
+                    npcA: 'https://i.imgur.com/FqRAK0H.png?text=舍友A', 
+                    npcB: 'https://i.imgur.com/wNbDEsX.png?text=舍友B', 
+                    defaultAvatar: 'https://placehold.co/50x50/png?text=头像'
+                },
+
+                // === 角色初始化 (直接写死坐标，保证不消失) ===
+                mainChar: { x: 50, y: 80, scale: 1, emoji: '😐' }, // 床边
+                npcA:     { x: 20, y: 35, scale: 1, emoji: '😴' }, // 上铺
+                npcB:     { x: 80, y: 70, scale: 1, emoji: '🎮' }, // 桌子
+
+                messages: [
+                    { role: '系统', dialogue: '深夜，舍友正在大声打游戏...', action: '' },
+                    { role: '舍友B', dialogue: '冲冲冲！这波必须赢！', action: '大喊大叫' }
+                ]
+            }
+        },
+        methods: {
+            getAvatar(role) {
+                if (role === '你') return this.images.hero;
+                if (role.includes('A')) return this.images.npcA;
+                if (role.includes('B')) return this.images.npcB;
+                return this.images.defaultAvatar;
+            },
+            
+            moveHero(e) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                this.mainChar.x = ((e.clientX - rect.left) / rect.width) * 100;
+                this.mainChar.y = ((e.clientY - rect.top) / rect.height) * 100;
+            },
+            
+            async sendThought() {
+                if (!this.inputThought.trim() || this.loading) return;
+                this.messages.push({ role: '你', dialogue: this.inputThought, action: '思考' });
+                const thought = this.inputThought;
+                this.inputThought = '';
+                this.$nextTick(() => this.scrollToBottom());
+                this.loading = true;
+
+                try {
+                    const response = await fetch(this.webhookUrl, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ thought: thought })
+                    });
+                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                    const data = await response.json();
+                    
+                    const script = data.script || data.interaction_data || data || [];
+                    if (Array.isArray(script)) this.playScript(script);
+                    else this.loading = false;
+                } catch (e) {
+                    console.error(e);
+                    alert('n8n连接出错，请检查后台');
+                    this.loading = false;
+                }
+            },
+            
+            // === 智能移动逻辑 (集成在这里) ===
+            playScript(script) {
+                let step = 0;
+                if (this.scriptTimer) clearInterval(this.scriptTimer);
+
+                this.scriptTimer = setInterval(() => {
+                    if (step >= script.length) {
+                        clearInterval(this.scriptTimer);
+                        this.loading = false;
+                        return;
+                    }
+                    const item = script[step];
+                    const act = (item.action || "").toLowerCase();
+
+                    // 1. 判断是谁在动
+                    let actor = null;
+                    if (item.role === '你' || item.role === 'User') actor = this.mainChar;
+                    else if (item.role.includes('A')) actor = this.npcA;
+                    else if (item.role.includes('B')) actor = this.npcB;
+
+                    // 2. 更新表情
+                    if (actor && item.emoji) actor.emoji = item.emoji;
+
+                    // 3. 智能移动逻辑
+                    if (actor) {
+                        // === 意图A：归位 (回自己家) ===
+                        // 匹配词：回、坐、睡、躺、不理、无视
+                        if (/回|坐|睡|躺|不理|无视|原位/.test(act)) {
+                            if (actor === this.mainChar) { actor.x = 50; actor.y = 80; actor.scale = 1; } // 回床
+                            if (actor === this.npcA)     { actor.x = 20; actor.y = 35; actor.scale = 1; } // 回上铺
+                            if (actor === this.npcB)     { actor.x = 80; actor.y = 70; actor.scale = 1; } // 回桌子
+                        }
+                        
+                        // === 意图B：交互 (去找对方/站起来) ===
+                        // 匹配词：找、去、看、拍、说、靠近、冲、打、问
+                        else if (/找|去|看|拍|说|靠近|冲|打|问/.test(act)) {
+                            if (actor === this.mainChar) { 
+                                // 主角去找舍友B
+                                actor.x = 70; actor.y = 70; actor.scale = 1.05; 
+                            }
+                            if (actor === this.npcB) { 
+                                // 舍友B站起来对线
+                                actor.x = 75; actor.y = 65; actor.scale = 1.1; 
+                            }
+                        }
+
+                        // === 意图C：躲避 ===
+                        // 匹配词：躲、闪、退、惊
+                        else if (/躲|闪|退|惊|吓/.test(act)) {
+                             actor.x += 5; // 稍微退后
+                             actor.y -= 5;
+                             actor.scale = 0.9;
+                        }
+                    }
+
+                    this.messages.push({ role: item.role, dialogue: item.dialogue, action: item.action });
+                    this.$nextTick(() => this.scrollToBottom());
+                    step++;
+                }, 1500);
+            },
+            
+            scrollToBottom() {
+                const box = this.$refs.chatBox;
+                if(box) box.scrollTop = box.scrollHeight;
+            }
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
